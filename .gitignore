@@ -1,0 +1,94 @@
+# Dependencies
+node_modules/
+**/node_modules/
+.pnpm-store/
+.npm/
+.yarn/
+.pnp.*
+
+# Builds
+dist/
+**/dist/
+build/
+**/build/
+.next/
+out/
+coverage/
+.nyc_output/
+*.tsbuildinfo
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Runtime files
+pids/
+*.pid
+*.pid.lock
+tmp/
+temp/
+.cache/
+.turbo/
+
+# Editors
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*.swo
+
+# Operating systems
+.DS_Store
+Thumbs.db
+
+# Database local files
+*.sqlite
+*.sqlite3
+prisma/dev.db
+prisma/dev.db-journal
+
+# Docker local data
+postgres-data/
+redis-data/
+docker-data/
+
+# Playwright and browser automation
+playwright-report/
+test-results/
+blob-report/
+browser-profiles/
+storage-state*.json
+sessions/
+downloads/
+screenshots/
+evidence/
+artifacts/
+
+# Credentials and private keys
+*.key
+*.pem
+*.p12
+*.pfx
+secrets/
+credentials/
+
+# AWS and infrastructure
+.aws-sam/
+.serverless/
+.terraform/
+*.tfstate
+*.tfstate.*
+
+# Local application data
+.runtime/
+local-data/

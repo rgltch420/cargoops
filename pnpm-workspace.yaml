@@ -1,0 +1,10 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+engineStrict: true
+sharedWorkspaceLockfile: true
+saveExact: true
+
+allowBuilds:
+  unrs-resolver: true

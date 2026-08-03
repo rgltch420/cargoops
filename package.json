@@ -1,0 +1,22 @@
+{
+  "name": "logintec-cargoops",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Plataforma operativa de tracking, conciliación y comunicaciones de Logintec.",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "dev:api": "pnpm --dir apps/api start:dev",
+    "dev:worker": "pnpm --dir apps/worker start:dev",
+    "build": "pnpm -r --if-present run build",
+    "test": "pnpm -r --if-present run test",
+    "lint": "pnpm -r --if-present run lint",
+    "format": "pnpm -r --if-present run format",
+    "infra:up": "docker compose up -d postgres redis",
+    "infra:down": "docker compose down",
+    "infra:logs": "docker compose logs -f postgres redis",
+    "infra:status": "docker compose ps"
+  },
+  "packageManager": "pnpm@11.3.0"
+}
