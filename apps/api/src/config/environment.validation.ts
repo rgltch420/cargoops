@@ -35,6 +35,17 @@ export const environmentValidationSchema = Joi.object({
     })
     .required(),
 
+  SYSTEM_USER_NAME: Joi.string()
+    .trim()
+    .min(1)
+    .default('BOT OPERATIVO LOGINTEC'),
+
+  SYSTEM_USER_EMAIL: Joi.string()
+    .trim()
+    .lowercase()
+    .email()
+    .default('bot-operativo@logintec.co'),
+
   BITRIX_BASE_URL: Joi.string()
     .uri()
     .allow('')
