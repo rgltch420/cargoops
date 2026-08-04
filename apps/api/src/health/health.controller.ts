@@ -4,6 +4,7 @@ import {
   HealthCheckResult,
   HealthCheckService,
 } from '@nestjs/terminus';
+import { RequestContextService } from '../common/request-context/request-context.service';
 import { DatabaseHealthIndicator } from './database.health';
 import { RedisHealthIndicator } from './redis.health';
 
@@ -13,6 +14,7 @@ export class HealthController {
     private readonly health: HealthCheckService,
     private readonly database: DatabaseHealthIndicator,
     private readonly redis: RedisHealthIndicator,
+    private readonly requestContext: RequestContextService,
   ) {}
 
   @Get('live')
@@ -20,6 +22,8 @@ export class HealthController {
     return {
       status: 'ok',
       service: 'logintec-cargoops-api',
+      correlationId:
+        this.requestContext.getCorrelationId() ?? null,
       timestamp: new Date().toISOString(),
       uptimeSeconds: Math.floor(process.uptime()),
     };
