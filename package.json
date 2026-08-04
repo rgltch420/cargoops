@@ -7,7 +7,7 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "dev:api": "pnpm --dir apps/api start:dev",
+    "dev:api": "pnpm db:generate && pnpm --dir packages/database build && pnpm --dir apps/api start:dev",
     "dev:worker": "pnpm --dir apps/worker start:dev",
     "build": "pnpm -r --if-present run build",
     "test": "pnpm -r --if-present run test",
