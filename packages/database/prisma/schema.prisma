@@ -16,6 +16,7 @@ enum ActorType {
 
 enum AuditAction {
   CREATE
+  REQUEST
   UPDATE
   DELETE
   SYNC

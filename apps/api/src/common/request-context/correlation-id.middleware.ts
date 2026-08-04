@@ -45,7 +45,7 @@ export class CorrelationIdMiddleware
       {
         correlationId,
         method: request.method,
-        path: request.originalUrl,
+        path: request.path,
         startedAt: Date.now(),
       },
       () => next(),

@@ -43,4 +43,28 @@ export class AuditService {
 
     return eventId;
   }
+
+  async recordSafely(
+    input: RecordAuditEventInput,
+  ): Promise<string | undefined> {
+    try {
+      return await this.record(input);
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Unknown audit persistence error';
+
+      const correlationId =
+        input.correlationId ??
+        this.requestContext.getCorrelationId() ??
+        'unavailable';
+
+      this.logger.error(
+        `Failed to persist audit event correlationId=${correlationId}: ${message}`,
+      );
+
+      return undefined;
+    }
+  }
 }
