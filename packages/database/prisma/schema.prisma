@@ -32,6 +32,46 @@ enum AuditStatus {
   SKIPPED
 }
 
+enum ShipmentMode {
+  SEA
+  AIR
+  ROAD
+  COURIER
+  MULTIMODAL
+}
+
+enum ShipmentDirection {
+  IMPORT
+  EXPORT
+  CROSS_TRADE
+  DOMESTIC
+}
+
+enum ShipmentStatus {
+  DRAFT
+  PENDING_BOOKING
+  BOOKED
+  ORIGIN_HANDLING
+  IN_TRANSIT
+  ARRIVED
+  CUSTOMS_CLEARANCE
+  RELEASED
+  DELIVERED
+  ON_HOLD
+  CANCELLED
+}
+
+enum ShipmentEventType {
+  CREATED
+  STATUS_CHANGED
+  MILESTONE
+  TRACKING_UPDATE
+  NOTE
+  EXCEPTION
+  DOCUMENT
+  SYNC
+}
+
 model User {
   id           String   @id @default(uuid()) @db.Uuid
   bitrixUserId Int?     @unique
@@ -42,7 +82,8 @@ model User {
   createdAt    DateTime @default(now()) @db.Timestamptz(6)
   updatedAt    DateTime @updatedAt @db.Timestamptz(6)
 
-  auditEvents AuditEvent[]
+  auditEvents    AuditEvent[]
+  shipmentEvents ShipmentEvent[] @relation("ShipmentEventActor")
 
   @@index([isActive])
   @@map("users")
@@ -71,4 +112,66 @@ model AuditEvent {
   @@index([entityType, entityId])
   @@index([occurredAt])
   @@map("audit_events")
+}
+
+model Shipment {
+  id                String            @id @default(uuid()) @db.Uuid
+  reference         String            @unique @db.VarChar(50)
+  customerReference String?           @db.VarChar(100)
+  bitrixDealId      Int?
+  direction         ShipmentDirection
+  mode              ShipmentMode
+  status            ShipmentStatus    @default(DRAFT)
+  origin            String            @db.VarChar(160)
+  destination       String            @db.VarChar(160)
+  cargoDescription  String?
+  packageCount      Int?
+  grossWeightKg     Float?
+  volumeCbm         Float?
+  bookingReference  String?           @db.VarChar(100)
+  masterReference   String?           @db.VarChar(100)
+  houseReference    String?           @db.VarChar(100)
+  carrier           String?           @db.VarChar(120)
+  etd               DateTime?         @db.Timestamptz(6)
+  atd               DateTime?         @db.Timestamptz(6)
+  eta               DateTime?         @db.Timestamptz(6)
+  ata               DateTime?         @db.Timestamptz(6)
+  latestEventAt     DateTime?         @db.Timestamptz(6)
+  createdAt         DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime          @updatedAt @db.Timestamptz(6)
+
+  events ShipmentEvent[]
+
+  @@index([status])
+  @@index([mode, direction])
+  @@index([bitrixDealId])
+  @@index([eta])
+  @@index([latestEventAt])
+  @@map("shipments")
+}
+
+model ShipmentEvent {
+  id              BigInt            @id @default(autoincrement())
+  shipmentId      String            @db.Uuid
+  type            ShipmentEventType
+  status          ShipmentStatus?
+  title           String            @db.VarChar(160)
+  description     String?
+  source          String            @db.VarChar(100)
+  externalEventId String?           @db.VarChar(160)
+  eventAt         DateTime          @db.Timestamptz(6)
+  receivedAt      DateTime          @default(now()) @db.Timestamptz(6)
+  correlationId   String?           @db.Uuid
+  actorUserId     String?           @db.Uuid
+  metadata        Json?
+
+  shipment  Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  actorUser User?    @relation("ShipmentEventActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@unique([source, externalEventId])
+  @@index([shipmentId, eventAt])
+  @@index([type])
+  @@index([correlationId])
+  @@index([actorUserId])
+  @@map("shipment_events")
 }
