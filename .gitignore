@@ -92,3 +92,6 @@ credentials/
 # Local application data
 .runtime/
 local-data/
+
+# Prisma generated client
+packages/database/src/generated/

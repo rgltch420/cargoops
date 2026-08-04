@@ -16,7 +16,13 @@
     "infra:up": "docker compose up -d postgres redis",
     "infra:down": "docker compose down",
     "infra:logs": "docker compose logs -f postgres redis",
-    "infra:status": "docker compose ps"
+    "infra:status": "docker compose ps",
+    "db:format": "pnpm --dir packages/database db:format",
+    "db:generate": "pnpm --dir packages/database db:generate",
+    "db:migrate": "pnpm --dir packages/database db:migrate",
+    "db:deploy": "pnpm --dir packages/database db:deploy",
+    "db:status": "pnpm --dir packages/database db:status",
+    "db:studio": "pnpm --dir packages/database db:studio"
   },
   "packageManager": "pnpm@11.3.0"
 }

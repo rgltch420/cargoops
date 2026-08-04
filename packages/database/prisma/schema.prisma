@@ -1,0 +1,73 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ActorType {
+  HUMAN
+  BOT
+  SYSTEM
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  SYNC
+  NOTIFY
+  APPROVE
+  REJECT
+}
+
+enum AuditStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  SKIPPED
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  bitrixUserId Int?     @unique
+  name         String
+  email        String?  @unique
+  role         String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(6)
+
+  auditEvents AuditEvent[]
+
+  @@index([isActive])
+  @@map("users")
+}
+
+model AuditEvent {
+  id            BigInt      @id @default(autoincrement())
+  correlationId String      @default(uuid()) @db.Uuid
+  actorType     ActorType
+  actorUserId   String?     @db.Uuid
+  action        AuditAction
+  entityType    String
+  entityId      String?
+  source        String
+  status        AuditStatus @default(SUCCESS)
+  beforeData    Json?
+  afterData     Json?
+  metadata      Json?
+  errorMessage  String?
+  occurredAt    DateTime    @default(now()) @db.Timestamptz(6)
+
+  actorUser User? @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([correlationId])
+  @@index([actorUserId])
+  @@index([entityType, entityId])
+  @@index([occurredAt])
+  @@map("audit_events")
+}
