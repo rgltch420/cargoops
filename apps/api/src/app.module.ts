@@ -16,6 +16,7 @@ import { environmentValidationSchema } from './config/environment.validation';
 import { HealthModule } from './health/health.module';
 import { DatabaseModule } from './infrastructure/database/database.module';
 import { RedisModule } from './infrastructure/redis/redis.module';
+import { ShipmentsModule } from './shipments/shipments.module';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { RedisModule } from './infrastructure/redis/redis.module';
     RedisModule,
     AuditModule,
     HealthModule,
+    ShipmentsModule,
   ],
   controllers: [AppController],
   providers: [
