@@ -8,7 +8,9 @@ import {
   ActorType,
   AuditAction,
   Prisma,
+  ShipmentDirection,
   ShipmentEventType,
+  ShipmentMode,
   ShipmentStatus,
 } from '@logintec/database';
 import { AuditService } from '../audit/audit.service';
@@ -17,6 +19,7 @@ import { PrismaService } from '../infrastructure/database/prisma.service';
 import type { CreateShipmentEventInput } from './create-shipment-event.input';
 import type { CreateShipmentInput } from './create-shipment.input';
 import type { ListShipmentsQuery } from './list-shipments.query';
+import type { ShipmentSummaryQuery } from './shipment-summary.query';
 import type { UpdateShipmentInput } from './update-shipment.input';
 
 type ShipmentWithEvents =
@@ -64,6 +67,29 @@ const MUTABLE_SHIPMENT_FIELDS = [
   'eta',
   'ata',
 ] as const satisfies readonly MutableShipmentField[];
+
+const TERMINAL_SHIPMENT_STATUSES = [
+  ShipmentStatus.DELIVERED,
+  ShipmentStatus.CANCELLED,
+] as const;
+
+const SUMMARY_ALERT_SELECT = {
+  id: true,
+  reference: true,
+  status: true,
+  mode: true,
+  direction: true,
+  origin: true,
+  destination: true,
+  carrier: true,
+  eta: true,
+  ata: true,
+  latestEventAt: true,
+  createdAt: true,
+} as const;
+
+const MILLISECONDS_PER_DAY =
+  24 * 60 * 60 * 1_000;
 
 const ALLOWED_STATUS_TRANSITIONS: Record<
   ShipmentStatus,
@@ -675,6 +701,268 @@ export class ShipmentsService {
     };
   }
 
+  async summary(
+    query: ShipmentSummaryQuery,
+  ) {
+    const staleAfterDays =
+      query.staleAfterDays ?? 7;
+
+    const alertLimit =
+      query.alertLimit ?? 10;
+
+    const now = new Date();
+
+    const staleBefore = new Date(
+      now.getTime() -
+        staleAfterDays *
+          MILLISECONDS_PER_DAY,
+    );
+
+    const activeStatusFilter = {
+      notIn: [
+        ...TERMINAL_SHIPMENT_STATUSES,
+      ],
+    };
+
+    const [
+      statusRows,
+      modeRows,
+      directionRows,
+      overdueEtaCount,
+      staleCount,
+      overdueEtaShipments,
+      staleShipments,
+    ] = await this.prisma.$transaction([
+      this.prisma.shipment.groupBy({
+        by: ['status'],
+        orderBy: {
+          status: 'asc',
+        },
+        _count: {
+          _all: true,
+        },
+      }),
+
+      this.prisma.shipment.groupBy({
+        by: ['mode'],
+        orderBy: {
+          mode: 'asc',
+        },
+        _count: {
+          _all: true,
+        },
+      }),
+
+      this.prisma.shipment.groupBy({
+        by: ['direction'],
+        orderBy: {
+          direction: 'asc',
+        },
+        _count: {
+          _all: true,
+        },
+      }),
+
+      this.prisma.shipment.count({
+        where: {
+          status: activeStatusFilter,
+          eta: {
+            lt: now,
+          },
+          ata: null,
+        },
+      }),
+
+      this.prisma.shipment.count({
+        where: {
+          status: activeStatusFilter,
+          OR: [
+            {
+              latestEventAt: {
+                lt: staleBefore,
+              },
+            },
+            {
+              latestEventAt: null,
+              createdAt: {
+                lt: staleBefore,
+              },
+            },
+          ],
+        },
+      }),
+
+      this.prisma.shipment.findMany({
+        where: {
+          status: activeStatusFilter,
+          eta: {
+            lt: now,
+          },
+          ata: null,
+        },
+        orderBy: [
+          {
+            eta: 'asc',
+          },
+          {
+            reference: 'asc',
+          },
+        ],
+        take: alertLimit,
+        select: SUMMARY_ALERT_SELECT,
+      }),
+
+      this.prisma.shipment.findMany({
+        where: {
+          status: activeStatusFilter,
+          OR: [
+            {
+              latestEventAt: {
+                lt: staleBefore,
+              },
+            },
+            {
+              latestEventAt: null,
+              createdAt: {
+                lt: staleBefore,
+              },
+            },
+          ],
+        },
+        orderBy: [
+          {
+            latestEventAt: 'asc',
+          },
+          {
+            createdAt: 'asc',
+          },
+          {
+            reference: 'asc',
+          },
+        ],
+        take: alertLimit,
+        select: SUMMARY_ALERT_SELECT,
+      }),
+    ]);
+
+    const statusCounts = new Map(
+      statusRows.map(
+        (row) => [
+          row.status,
+          this.getGroupByCount(row),
+        ],
+      ),
+    );
+
+    const modeCounts = new Map(
+      modeRows.map(
+        (row) => [
+          row.mode,
+          this.getGroupByCount(row),
+        ],
+      ),
+    );
+
+    const directionCounts = new Map(
+      directionRows.map(
+        (row) => [
+          row.direction,
+          this.getGroupByCount(row),
+        ],
+      ),
+    );
+
+    const total = statusRows.reduce(
+      (sum, row) =>
+        sum +
+          this.getGroupByCount(row),
+      0,
+    );
+
+    const delivered =
+      statusCounts.get(
+        ShipmentStatus.DELIVERED,
+      ) ?? 0;
+
+    const cancelled =
+      statusCounts.get(
+        ShipmentStatus.CANCELLED,
+      ) ?? 0;
+
+    const onHold =
+      statusCounts.get(
+        ShipmentStatus.ON_HOLD,
+      ) ?? 0;
+
+    return {
+      generatedAt: now.toISOString(),
+
+      thresholds: {
+        staleAfterDays,
+        staleBefore:
+          staleBefore.toISOString(),
+        alertLimit,
+      },
+
+      totals: {
+        total,
+        active:
+          total -
+          delivered -
+          cancelled,
+        delivered,
+        cancelled,
+        onHold,
+        overdueEta:
+          overdueEtaCount,
+        stale:
+          staleCount,
+      },
+
+      breakdown: {
+        byStatus:
+          Object.values(
+            ShipmentStatus,
+          ).map((status) => ({
+            status,
+            count:
+              statusCounts.get(
+                status,
+              ) ?? 0,
+          })),
+
+        byMode:
+          Object.values(
+            ShipmentMode,
+          ).map((mode) => ({
+            mode,
+            count:
+              modeCounts.get(
+                mode,
+              ) ?? 0,
+          })),
+
+        byDirection:
+          Object.values(
+            ShipmentDirection,
+          ).map((direction) => ({
+            direction,
+            count:
+              directionCounts.get(
+                direction,
+              ) ?? 0,
+          })),
+      },
+
+      alerts: {
+        overdueEta:
+          overdueEtaShipments,
+        stale:
+          staleShipments,
+      },
+    };
+  }
+
   async findByReference(reference: string) {
     const normalizedReference =
       this.normalizeReference(reference);
@@ -700,6 +988,25 @@ export class ShipmentsService {
     }
 
     return this.toResponse(shipment);
+  }
+
+  private getGroupByCount(
+    row: {
+      _count?:
+        | true
+        | {
+            _all?: number;
+          };
+    },
+  ): number {
+    if (
+      typeof row._count !== 'object' ||
+      row._count === null
+    ) {
+      return 0;
+    }
+
+    return row._count._all ?? 0;
   }
 
   private getChangedShipmentFields(

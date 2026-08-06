@@ -14,6 +14,8 @@ import { createShipmentSchema } from './create-shipment.input';
 import type { CreateShipmentInput } from './create-shipment.input';
 import { listShipmentsQuerySchema } from './list-shipments.query';
 import type { ListShipmentsQuery } from './list-shipments.query';
+import { shipmentSummaryQuerySchema } from './shipment-summary.query';
+import type { ShipmentSummaryQuery } from './shipment-summary.query';
 import { ShipmentsService } from './shipments.service';
 import { updateShipmentSchema } from './update-shipment.input';
 import type { UpdateShipmentInput } from './update-shipment.input';
@@ -79,6 +81,18 @@ export class ShipmentsController {
     query: ListShipmentsQuery,
   ) {
     return this.shipments.list(query);
+  }
+
+  @Get('summary')
+  summary(
+    @Query(
+      new JoiValidationPipe<ShipmentSummaryQuery>(
+        shipmentSummaryQuerySchema,
+      ),
+    )
+    query: ShipmentSummaryQuery,
+  ) {
+    return this.shipments.summary(query);
   }
 
   @Get(':reference')
