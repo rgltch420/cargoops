@@ -14,6 +14,7 @@ import {
 import { AuditService } from '../audit/audit.service';
 import { RequestContextService } from '../common/request-context/request-context.service';
 import { PrismaService } from '../infrastructure/database/prisma.service';
+import type { CreateShipmentEventInput } from './create-shipment-event.input';
 import type { CreateShipmentInput } from './create-shipment.input';
 
 type ShipmentWithEvents =
@@ -26,6 +27,78 @@ type ShipmentWithEvents =
       };
     };
   }>;
+
+const ALLOWED_STATUS_TRANSITIONS: Record<
+  ShipmentStatus,
+  readonly ShipmentStatus[]
+> = {
+  [ShipmentStatus.DRAFT]: [
+    ShipmentStatus.PENDING_BOOKING,
+    ShipmentStatus.BOOKED,
+    ShipmentStatus.ORIGIN_HANDLING,
+    ShipmentStatus.IN_TRANSIT,
+    ShipmentStatus.ARRIVED,
+    ShipmentStatus.CUSTOMS_CLEARANCE,
+    ShipmentStatus.RELEASED,
+    ShipmentStatus.ON_HOLD,
+    ShipmentStatus.CANCELLED,
+  ],
+
+  [ShipmentStatus.PENDING_BOOKING]: [
+    ShipmentStatus.BOOKED,
+    ShipmentStatus.ON_HOLD,
+    ShipmentStatus.CANCELLED,
+  ],
+
+  [ShipmentStatus.BOOKED]: [
+    ShipmentStatus.ORIGIN_HANDLING,
+    ShipmentStatus.IN_TRANSIT,
+    ShipmentStatus.ON_HOLD,
+    ShipmentStatus.CANCELLED,
+  ],
+
+  [ShipmentStatus.ORIGIN_HANDLING]: [
+    ShipmentStatus.IN_TRANSIT,
+    ShipmentStatus.ON_HOLD,
+    ShipmentStatus.CANCELLED,
+  ],
+
+  [ShipmentStatus.IN_TRANSIT]: [
+    ShipmentStatus.ARRIVED,
+    ShipmentStatus.ON_HOLD,
+  ],
+
+  [ShipmentStatus.ARRIVED]: [
+    ShipmentStatus.CUSTOMS_CLEARANCE,
+    ShipmentStatus.RELEASED,
+    ShipmentStatus.ON_HOLD,
+  ],
+
+  [ShipmentStatus.CUSTOMS_CLEARANCE]: [
+    ShipmentStatus.RELEASED,
+    ShipmentStatus.ON_HOLD,
+  ],
+
+  [ShipmentStatus.RELEASED]: [
+    ShipmentStatus.DELIVERED,
+    ShipmentStatus.ON_HOLD,
+  ],
+
+  [ShipmentStatus.ON_HOLD]: [
+    ShipmentStatus.PENDING_BOOKING,
+    ShipmentStatus.BOOKED,
+    ShipmentStatus.ORIGIN_HANDLING,
+    ShipmentStatus.IN_TRANSIT,
+    ShipmentStatus.ARRIVED,
+    ShipmentStatus.CUSTOMS_CLEARANCE,
+    ShipmentStatus.RELEASED,
+    ShipmentStatus.CANCELLED,
+  ],
+
+  [ShipmentStatus.DELIVERED]: [],
+
+  [ShipmentStatus.CANCELLED]: [],
+};
 
 @Injectable()
 export class ShipmentsService {
@@ -106,12 +179,7 @@ export class ShipmentsService {
         },
       });
     } catch (error: unknown) {
-      if (
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        error.code === 'P2002'
-      ) {
+      if (this.isUniqueConstraintError(error)) {
         throw new ConflictException(
           `Shipment reference ${reference} already exists`,
         );
@@ -144,6 +212,193 @@ export class ShipmentsService {
     return this.toResponse(shipment);
   }
 
+  async addEvent(
+    reference: string,
+    input: CreateShipmentEventInput,
+  ) {
+    const normalizedReference =
+      this.normalizeReference(reference);
+
+    if (
+      input.type ===
+      ShipmentEventType.CREATED
+    ) {
+      throw new BadRequestException(
+        'CREATED events can only be generated when a shipment is created',
+      );
+    }
+
+    const correlationId =
+      this.requestContext.getCorrelationId();
+
+    const eventAt =
+      input.eventAt ?? new Date();
+
+    const source =
+      input.source ?? 'api.shipments';
+
+    const nextStatus =
+      input.type ===
+      ShipmentEventType.STATUS_CHANGED
+        ? input.status
+        : undefined;
+
+    let result: {
+      previousStatus: ShipmentStatus;
+      shipment: ShipmentWithEvents;
+      eventId: bigint;
+    };
+
+    try {
+      result = await this.prisma.$transaction(
+        async (transaction) => {
+          const existing =
+            await transaction.shipment.findUnique({
+              where: {
+                reference:
+                  normalizedReference,
+              },
+            });
+
+          if (!existing) {
+            throw new NotFoundException(
+              `Shipment ${normalizedReference} was not found`,
+            );
+          }
+
+          if (
+            input.type ===
+            ShipmentEventType.STATUS_CHANGED
+          ) {
+            if (!nextStatus) {
+              throw new BadRequestException(
+                'status is required for STATUS_CHANGED events',
+              );
+            }
+
+            this.assertStatusTransition(
+              existing.status,
+              nextStatus,
+            );
+          }
+
+          const event =
+            await transaction.shipmentEvent.create({
+              data: {
+                shipmentId: existing.id,
+                type: input.type,
+                status: nextStatus,
+                title: input.title,
+                description:
+                  input.description,
+                source,
+                externalEventId:
+                  input.externalEventId,
+                eventAt,
+                correlationId,
+                metadata:
+                  input.metadata as
+                    | Prisma.InputJsonValue
+                    | undefined,
+              },
+            });
+
+          const latestEventAt =
+            !existing.latestEventAt ||
+            eventAt > existing.latestEventAt
+              ? eventAt
+              : existing.latestEventAt;
+
+          const shipment =
+            await transaction.shipment.update({
+              where: {
+                id: existing.id,
+              },
+              data: {
+                latestEventAt,
+                ...(nextStatus
+                  ? {
+                      status: nextStatus,
+                    }
+                  : {}),
+              },
+              include: {
+                events: {
+                  orderBy: {
+                    eventAt: 'desc',
+                  },
+                },
+              },
+            });
+
+          return {
+            previousStatus:
+              existing.status,
+            shipment,
+            eventId: event.id,
+          };
+        },
+      );
+    } catch (error: unknown) {
+      if (this.isUniqueConstraintError(error)) {
+        throw new ConflictException(
+          `Event ${source}/${input.externalEventId ?? 'unknown'} already exists`,
+        );
+      }
+
+      throw error;
+    }
+
+    if (nextStatus) {
+      await this.audit.recordSafely({
+        actorType: ActorType.SYSTEM,
+        action: AuditAction.UPDATE,
+        entityType: 'Shipment',
+        entityId: result.shipment.id,
+        source: 'api.shipments',
+        beforeData: {
+          status: result.previousStatus,
+        },
+        afterData: {
+          status: result.shipment.status,
+        },
+        metadata: {
+          event:
+            'shipment-status-changed',
+          shipmentEventId:
+            result.eventId.toString(),
+        },
+      });
+    } else {
+      await this.audit.recordSafely({
+        actorType: ActorType.SYSTEM,
+        action: AuditAction.CREATE,
+        entityType: 'ShipmentEvent',
+        entityId:
+          result.eventId.toString(),
+        source: 'api.shipments',
+        afterData: {
+          shipmentId:
+            result.shipment.id,
+          reference:
+            result.shipment.reference,
+          type: input.type,
+          title: input.title,
+          eventAt:
+            eventAt.toISOString(),
+        },
+        metadata: {
+          event:
+            'shipment-event-created',
+        },
+      });
+    }
+
+    return this.toResponse(
+      result.shipment,
+    );
+  }
+
   async findByReference(reference: string) {
     const normalizedReference =
       this.normalizeReference(reference);
@@ -169,6 +424,39 @@ export class ShipmentsService {
     }
 
     return this.toResponse(shipment);
+  }
+
+  private assertStatusTransition(
+    currentStatus: ShipmentStatus,
+    nextStatus: ShipmentStatus,
+  ): void {
+    if (currentStatus === nextStatus) {
+      throw new ConflictException(
+        `Shipment is already in status ${nextStatus}`,
+      );
+    }
+
+    const allowed =
+      ALLOWED_STATUS_TRANSITIONS[
+        currentStatus
+      ];
+
+    if (!allowed.includes(nextStatus)) {
+      throw new ConflictException(
+        `Shipment cannot change from ${currentStatus} to ${nextStatus}`,
+      );
+    }
+  }
+
+  private isUniqueConstraintError(
+    error: unknown,
+  ): boolean {
+    return (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 'P2002'
+    );
   }
 
   private normalizeReference(

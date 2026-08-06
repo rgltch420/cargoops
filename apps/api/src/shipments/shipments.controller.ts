@@ -6,6 +6,8 @@ import {
   Post,
 } from '@nestjs/common';
 import { JoiValidationPipe } from '../common/validation/joi-validation.pipe';
+import { createShipmentEventSchema } from './create-shipment-event.input';
+import type { CreateShipmentEventInput } from './create-shipment-event.input';
 import { createShipmentSchema } from './create-shipment.input';
 import type { CreateShipmentInput } from './create-shipment.input';
 import { ShipmentsService } from './shipments.service';
@@ -27,6 +29,22 @@ export class ShipmentsController {
     input: CreateShipmentInput,
   ) {
     return this.shipments.create(input);
+  }
+
+  @Post(':reference/events')
+  addEvent(
+    @Param('reference') reference: string,
+    @Body(
+      new JoiValidationPipe<CreateShipmentEventInput>(
+        createShipmentEventSchema,
+      ),
+    )
+    input: CreateShipmentEventInput,
+  ) {
+    return this.shipments.addEvent(
+      reference,
+      input,
+    );
   }
 
   @Get(':reference')
