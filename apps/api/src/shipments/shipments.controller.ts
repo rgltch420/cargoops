@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Param,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -14,6 +15,8 @@ import type { CreateShipmentInput } from './create-shipment.input';
 import { listShipmentsQuerySchema } from './list-shipments.query';
 import type { ListShipmentsQuery } from './list-shipments.query';
 import { ShipmentsService } from './shipments.service';
+import { updateShipmentSchema } from './update-shipment.input';
+import type { UpdateShipmentInput } from './update-shipment.input';
 
 @Controller('shipments')
 export class ShipmentsController {
@@ -32,6 +35,22 @@ export class ShipmentsController {
     input: CreateShipmentInput,
   ) {
     return this.shipments.create(input);
+  }
+
+  @Patch(':reference')
+  update(
+    @Param('reference') reference: string,
+    @Body(
+      new JoiValidationPipe<UpdateShipmentInput>(
+        updateShipmentSchema,
+      ),
+    )
+    input: UpdateShipmentInput,
+  ) {
+    return this.shipments.update(
+      reference,
+      input,
+    );
   }
 
   @Post(':reference/events')
