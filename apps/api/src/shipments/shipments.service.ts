@@ -16,6 +16,7 @@ import { RequestContextService } from '../common/request-context/request-context
 import { PrismaService } from '../infrastructure/database/prisma.service';
 import type { CreateShipmentEventInput } from './create-shipment-event.input';
 import type { CreateShipmentInput } from './create-shipment.input';
+import type { ListShipmentsQuery } from './list-shipments.query';
 
 type ShipmentWithEvents =
   Prisma.ShipmentGetPayload<{
@@ -23,6 +24,17 @@ type ShipmentWithEvents =
       events: {
         orderBy: {
           eventAt: 'desc';
+        };
+      };
+    };
+  }>;
+
+type ShipmentListItem =
+  Prisma.ShipmentGetPayload<{
+    include: {
+      _count: {
+        select: {
+          events: true;
         };
       };
     };
@@ -399,6 +411,139 @@ export class ShipmentsService {
     );
   }
 
+  async list(
+    query: ListShipmentsQuery,
+  ) {
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 20;
+    const search = query.search?.trim();
+
+    const where: Prisma.ShipmentWhereInput = {
+      ...(query.status
+        ? {
+            status: query.status,
+          }
+        : {}),
+
+      ...(query.mode
+        ? {
+            mode: query.mode,
+          }
+        : {}),
+
+      ...(query.direction
+        ? {
+            direction: query.direction,
+          }
+        : {}),
+
+      ...(search
+        ? {
+            OR: [
+              {
+                reference: {
+                  contains: search,
+                  mode: 'insensitive',
+                },
+              },
+              {
+                customerReference: {
+                  contains: search,
+                  mode: 'insensitive',
+                },
+              },
+              {
+                bookingReference: {
+                  contains: search,
+                  mode: 'insensitive',
+                },
+              },
+              {
+                masterReference: {
+                  contains: search,
+                  mode: 'insensitive',
+                },
+              },
+              {
+                houseReference: {
+                  contains: search,
+                  mode: 'insensitive',
+                },
+              },
+              {
+                carrier: {
+                  contains: search,
+                  mode: 'insensitive',
+                },
+              },
+              {
+                origin: {
+                  contains: search,
+                  mode: 'insensitive',
+                },
+              },
+              {
+                destination: {
+                  contains: search,
+                  mode: 'insensitive',
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+
+    const [total, shipments] =
+      await this.prisma.$transaction([
+        this.prisma.shipment.count({
+          where,
+        }),
+
+        this.prisma.shipment.findMany({
+          where,
+          skip: (page - 1) * pageSize,
+          take: pageSize,
+          orderBy: [
+            {
+              latestEventAt: 'desc',
+            },
+            {
+              createdAt: 'desc',
+            },
+          ],
+          include: {
+            _count: {
+              select: {
+                events: true,
+              },
+            },
+          },
+        }),
+      ]);
+
+    const totalPages =
+      total === 0
+        ? 0
+        : Math.ceil(total / pageSize);
+
+    return {
+      data: shipments.map(
+        (shipment) =>
+          this.toListItem(shipment),
+      ),
+      pagination: {
+        page,
+        pageSize,
+        total,
+        totalPages,
+        hasNextPage:
+          page < totalPages,
+        hasPreviousPage:
+          page > 1,
+      },
+    };
+  }
+
   async findByReference(reference: string) {
     const normalizedReference =
       this.normalizeReference(reference);
@@ -476,6 +621,20 @@ export class ShipmentsService {
     }
 
     return normalized;
+  }
+
+  private toListItem(
+    shipment: ShipmentListItem,
+  ) {
+    const {
+      _count,
+      ...data
+    } = shipment;
+
+    return {
+      ...data,
+      eventCount: _count.events,
+    };
   }
 
   private toResponse(

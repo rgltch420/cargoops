@@ -4,12 +4,15 @@ import {
   Get,
   Param,
   Post,
+  Query,
 } from '@nestjs/common';
 import { JoiValidationPipe } from '../common/validation/joi-validation.pipe';
 import { createShipmentEventSchema } from './create-shipment-event.input';
 import type { CreateShipmentEventInput } from './create-shipment-event.input';
 import { createShipmentSchema } from './create-shipment.input';
 import type { CreateShipmentInput } from './create-shipment.input';
+import { listShipmentsQuerySchema } from './list-shipments.query';
+import type { ListShipmentsQuery } from './list-shipments.query';
 import { ShipmentsService } from './shipments.service';
 
 @Controller('shipments')
@@ -45,6 +48,18 @@ export class ShipmentsController {
       reference,
       input,
     );
+  }
+
+  @Get()
+  list(
+    @Query(
+      new JoiValidationPipe<ListShipmentsQuery>(
+        listShipmentsQuerySchema,
+      ),
+    )
+    query: ListShipmentsQuery,
+  ) {
+    return this.shipments.list(query);
   }
 
   @Get(':reference')
