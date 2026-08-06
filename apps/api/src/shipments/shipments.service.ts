@@ -17,6 +17,7 @@ import { PrismaService } from '../infrastructure/database/prisma.service';
 import type { CreateShipmentEventInput } from './create-shipment-event.input';
 import type { CreateShipmentInput } from './create-shipment.input';
 import type { ListShipmentsQuery } from './list-shipments.query';
+import type { UpdateShipmentInput } from './update-shipment.input';
 
 type ShipmentWithEvents =
   Prisma.ShipmentGetPayload<{
@@ -39,6 +40,30 @@ type ShipmentListItem =
       };
     };
   }>;
+
+type MutableShipmentField =
+  keyof UpdateShipmentInput;
+
+const MUTABLE_SHIPMENT_FIELDS = [
+  'customerReference',
+  'bitrixDealId',
+  'direction',
+  'mode',
+  'origin',
+  'destination',
+  'cargoDescription',
+  'packageCount',
+  'grossWeightKg',
+  'volumeCbm',
+  'bookingReference',
+  'masterReference',
+  'houseReference',
+  'carrier',
+  'etd',
+  'atd',
+  'eta',
+  'ata',
+] as const satisfies readonly MutableShipmentField[];
 
 const ALLOWED_STATUS_TRANSITIONS: Record<
   ShipmentStatus,
@@ -411,6 +436,112 @@ export class ShipmentsService {
     );
   }
 
+  async update(
+    reference: string,
+    input: UpdateShipmentInput,
+  ) {
+    const normalizedReference =
+      this.normalizeReference(reference);
+
+    const result =
+      await this.prisma.$transaction(
+        async (transaction) => {
+          const existing =
+            await transaction.shipment.findUnique({
+              where: {
+                reference:
+                  normalizedReference,
+              },
+              include: {
+                events: {
+                  orderBy: {
+                    eventAt: 'desc',
+                  },
+                },
+              },
+            });
+
+          if (!existing) {
+            throw new NotFoundException(
+              `Shipment ${normalizedReference} was not found`,
+            );
+          }
+
+          const changedFields =
+            this.getChangedShipmentFields(
+              existing,
+              input,
+            );
+
+          if (changedFields.length === 0) {
+            return {
+              before: existing,
+              shipment: existing,
+              changedFields,
+            };
+          }
+
+          const shipment =
+            await transaction.shipment.update({
+              where: {
+                id: existing.id,
+              },
+              data:
+                this.buildShipmentUpdateData(
+                  input,
+                  changedFields,
+                ),
+              include: {
+                events: {
+                  orderBy: {
+                    eventAt: 'desc',
+                  },
+                },
+              },
+            });
+
+          return {
+            before: existing,
+            shipment,
+            changedFields,
+          };
+        },
+      );
+
+    if (result.changedFields.length === 0) {
+      return this.toResponse(
+        result.shipment,
+      );
+    }
+
+    await this.audit.recordSafely({
+      actorType: ActorType.SYSTEM,
+      action: AuditAction.UPDATE,
+      entityType: 'Shipment',
+      entityId: result.shipment.id,
+      source: 'api.shipments',
+      beforeData:
+        this.toShipmentAuditSnapshot(
+          result.before,
+          result.changedFields,
+        ),
+      afterData:
+        this.toShipmentAuditSnapshot(
+          result.shipment,
+          result.changedFields,
+        ),
+      metadata: {
+        event: 'shipment-updated',
+        fieldsChanged:
+          result.changedFields,
+      },
+    });
+
+    return this.toResponse(
+      result.shipment,
+    );
+  }
+
   async list(
     query: ListShipmentsQuery,
   ) {
@@ -569,6 +700,102 @@ export class ShipmentsService {
     }
 
     return this.toResponse(shipment);
+  }
+
+  private getChangedShipmentFields(
+    shipment: ShipmentWithEvents,
+    input: UpdateShipmentInput,
+  ): MutableShipmentField[] {
+    const current =
+      shipment as unknown as
+        Record<string, unknown>;
+
+    const requested =
+      input as Record<string, unknown>;
+
+    return MUTABLE_SHIPMENT_FIELDS.filter(
+      (field) => {
+        const nextValue =
+          requested[field];
+
+        if (nextValue === undefined) {
+          return false;
+        }
+
+        return !this.areShipmentValuesEqual(
+          current[field],
+          nextValue,
+        );
+      },
+    );
+  }
+
+  private buildShipmentUpdateData(
+    input: UpdateShipmentInput,
+    fields: readonly MutableShipmentField[],
+  ): Prisma.ShipmentUncheckedUpdateInput {
+    const data:
+      Prisma.ShipmentUncheckedUpdateInput = {};
+
+    for (const field of fields) {
+      Object.assign(data, {
+        [field]: input[field],
+      });
+    }
+
+    return data;
+  }
+
+  private areShipmentValuesEqual(
+    currentValue: unknown,
+    nextValue: unknown,
+  ): boolean {
+    if (
+      currentValue instanceof Date &&
+      nextValue instanceof Date
+    ) {
+      return (
+        currentValue.getTime() ===
+        nextValue.getTime()
+      );
+    }
+
+    return currentValue === nextValue;
+  }
+
+  private toShipmentAuditSnapshot(
+    shipment: ShipmentWithEvents,
+    fields: readonly MutableShipmentField[],
+  ): Prisma.InputJsonObject {
+    const values =
+      shipment as unknown as
+        Record<string, unknown>;
+
+    const snapshot: Record<
+      string,
+      string | number | boolean | null
+    > = {};
+
+    for (const field of fields) {
+      const value = values[field];
+
+      if (value instanceof Date) {
+        snapshot[field] =
+          value.toISOString();
+        continue;
+      }
+
+      if (
+        value === null ||
+        typeof value === 'string' ||
+        typeof value === 'number' ||
+        typeof value === 'boolean'
+      ) {
+        snapshot[field] = value;
+      }
+    }
+
+    return snapshot;
   }
 
   private assertStatusTransition(
